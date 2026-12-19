@@ -7,19 +7,28 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write  # 供末尾的 keepalive 提交使用
+  contents: read
+  actions: read
+
+concurrency:
+  group: ncmp-cookie
+  cancel-in-progress: false
 
 jobs:
-  score:
+  # 公共仓库连续 60 天没有任何提交，GitHub 会自动停用定时工作流。
+  # 这里每 20 天补一个空提交，保证 schedule 不被停用；近期有活动则跳过。
+  # 独立成 job 是为了只给它 contents: write 权限，不把写权限交给评分任务。
+  # 不限定事件类型：即使 GitHub 自带 schedule 没触发，外部 workflow_dispatch 也能续命。
+  keepalive:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
-    
+    permissions:
+      contents: write  # 供 keepalive 提交使用
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       with:
         fetch-depth: 0  # keepalive 需要用 git log 读取 .keepalive 的最后提交时间
-    
-    # 公共仓库连续 60 天没有任何提交，GitHub 会自动停用定时工作流。
-    # 这里每 20 天补一个空提交，保证 schedule 永不被停用；近期有活动则跳过。
+
     - name: Keepalive (prevent 60-day inactivity disable)
       run: |
         set -e
@@ -40,18 +49,38 @@ jobs:
         git add .keepalive
         git commit -m "chore: keepalive $(date -u +%F)"
         git push
-    
+
+  score:
+    if: github.event_name == 'schedule' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      with:
+        persist-credentials: false
+
     - name: Set up Python
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
       with:
         python-version: '3.x'
-    
+
     - name: Install dependencies
       run: |
         python -m pip install --upgrade pip
         pip install -r requirements.txt
-    
-    - name: Run script
+
+    - name: Restore private progress
+      id: progress
+      env:
+        GH_TOKEN: ${{ secrets.GH_TOKEN }}
+        ACTIONS_READ_TOKEN: ${{ github.token }}
+        NCMP_PROGRESS: ${{ secrets.NCMP_PROGRESS }}
+        WEEKLY_REPORT: ${{ secrets.WEEKLY_REPORT }}
+        SCORE_FIVE_TEST: ${{ secrets.SCORE_FIVE_TEST }}
+      run: python ci_progress.py restore
+
+    - name: Score with existing cookies
+      id: score
       env:
         MUSIC_U: ${{ secrets.MUSIC_U }}
         CSRF: ${{ secrets.CSRF }}
@@ -62,6 +91,37 @@ jobs:
         WAIT_TIME_MIN: ${{ secrets.WAIT_TIME_MIN }}
         WAIT_TIME_MAX: ${{ secrets.WAIT_TIME_MAX }}
         SCORE: ${{ secrets.SCORE }}
+        SCORE_FIVE_TEST: ${{ secrets.SCORE_FIVE_TEST }}
         FULL_EXTRA_TASKS: ${{ secrets.FULL_EXTRA_TASKS }}
+        WEEKLY_REPORT: ${{ steps.progress.outputs.enabled == 'true' && secrets.WEEKLY_REPORT || '' }}
+      run: python main.py --defer-login
 
-      run: python main.py 
+    - name: Restore expired login and score
+      if: steps.score.outputs.login_required == 'true'
+      env:
+        MUSIC_U: ${{ secrets.MUSIC_U }}
+        CSRF: ${{ secrets.CSRF }}
+        NOTIFY_EMAIL: ${{ secrets.NOTIFY_EMAIL }}
+        EMAIL_PASSWORD: ${{ secrets.EMAIL_PASSWORD }}
+        SMTP_SERVER: ${{ secrets.SMTP_SERVER }}
+        SMTP_PORT: ${{ secrets.SMTP_PORT }}
+        WAIT_TIME_MIN: ${{ secrets.WAIT_TIME_MIN }}
+        WAIT_TIME_MAX: ${{ secrets.WAIT_TIME_MAX }}
+        SCORE: ${{ secrets.SCORE }}
+        SCORE_FIVE_TEST: ${{ secrets.SCORE_FIVE_TEST }}
+        FULL_EXTRA_TASKS: ${{ secrets.FULL_EXTRA_TASKS }}
+        WEEKLY_REPORT: ${{ steps.progress.outputs.enabled == 'true' && secrets.WEEKLY_REPORT || '' }}
+        NETEASE_PHONE: ${{ secrets.NETEASE_PHONE }}
+        NETEASE_PASSWORD: ${{ secrets.NETEASE_PASSWORD }}
+        NETEASE_MD5_PASSWORD: ${{ secrets.NETEASE_MD5_PASSWORD }}
+        GH_TOKEN: ${{ secrets.GH_TOKEN }}
+        GH_REPO: ${{ github.repository }}
+      run: python main.py --recover
+
+    - name: Save private progress even after partial failure
+      if: always() && steps.progress.outputs.enabled == 'true'
+      env:
+        GH_TOKEN: ${{ secrets.GH_TOKEN }}
+        ACTIONS_READ_TOKEN: ${{ github.token }}
+        NCMP_PROGRESS: ${{ secrets.NCMP_PROGRESS }}
+      run: python ci_progress.py save
