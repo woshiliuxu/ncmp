@@ -40,6 +40,7 @@ def main():
             logger.info("✅ Cookie刷新成功")
         else:
             logger.error("❌ Cookie刷新失败")
+            sys.exit(1)
             
     except Exception as e:
         error_message = f"Cookie刷新程序异常: {str(e)}"
@@ -55,6 +56,7 @@ def main():
             )
         except Exception as notify_error:
             logger.error(f"发送异常通知时出错: {str(notify_error)}")
+        sys.exit(1)
 
 
 if __name__ == "__main__":

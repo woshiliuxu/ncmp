@@ -1,3 +1,5 @@
+import sys
+
 import requests
 
 from src.core.bot import MusicPartnerBot
@@ -29,7 +31,7 @@ def main():
                 "网易云音乐合伙人 - Cookie失效提醒", 
                 f"请更新Cookie\n详细信息: {message}"
             )
-            return
+            sys.exit(1)
         
         # 运行主程序
         bot = MusicPartnerBot(config, logger, session)
@@ -44,6 +46,7 @@ def main():
                 "网易云音乐合伙人 - 执行失败提醒",
                 "程序执行失败，请检查日志"
             )
+            sys.exit(1)
             
     except Exception as e:
         error_message = f"程序异常: {str(e)}"
@@ -57,6 +60,7 @@ def main():
             )
         except Exception as notify_error:
             logger.error(f"发送异常通知时出错: {str(notify_error)}")
+        sys.exit(1)
 
 if __name__ == "__main__":
     main()
